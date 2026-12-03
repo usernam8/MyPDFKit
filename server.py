@@ -5635,9 +5635,37 @@ TURN, TURN_LABEL = 90, -90
 def _is_label_paper(w, h):   # the same rule as the print window's isLabelPaper
     return max(w, h) <= 8.6 * 72 and min(w, h) <= 4.6 * 72
 
-def _place_in(page, src, n, clip, area, orient='auto', scale='fit', pct=100, rot_min_gain=1.15):
+def _ink_box(page, box):
+    """The part of box (page coordinates as shown) with something printed on it, or None when it's blank."""
+    import numpy as np, math
+    k = 50 / 72
+    pix = page.get_pixmap(dpi=50, colorspace=fitz.csGRAY, annots=True)
+    a = np.frombuffer(pix.samples, np.uint8).reshape(pix.height, pix.width)
+    x0, y0 = max(0, int(box.x0 * k)), max(0, int(box.y0 * k))
+    ink = a[y0:max(y0, min(pix.height, math.ceil(box.y1 * k))), x0:max(x0, min(pix.width, math.ceil(box.x1 * k)))] < 235
+    rows, cols = np.flatnonzero(ink.any(1)), np.flatnonzero(ink.any(0))
+    if not rows.size: return None
+    return fitz.Rect((x0 + cols[0]) / k, (y0 + rows[0]) / k, (x0 + cols[-1] + 1) / k, (y0 + rows[-1] + 1) / k) & box
+
+def _ink_limit(ink, box, rot, turn, cx, cy, safe):
+    """The biggest size at which the ink of box, drawn centered at (cx, cy) (turned if rot), stays inside safe."""
+    bx, by = (box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2
+    x0, y0, x1, y1 = ink.x0 - bx, ink.y0 - by, ink.x1 - bx, ink.y1 - by
+    if rot: x0, y0, x1, y1 = (y0, -x1, y1, -x0) if turn > 0 else (-y1, x0, -y0, x1)   # counterclockwise / clockwise
+    lim = float('inf')
+    for e, room in ((x0, cx - safe.x0), (y0, cy - safe.y0)):
+        if e < 0: lim = min(lim, max(0.0, room) / -e)
+    for e, room in ((x1, safe.x1 - cx), (y1, safe.y1 - cy)):
+        if e > 0: lim = min(lim, max(0.0, room) / e)
+    return lim
+
+def _place_in(page, src, n, clip, area, orient='auto', scale='fit', pct=100, rot_min_gain=1.15, safe=None):
     """Draw page n of src (or its clip, in page coordinates as shown) into area of page: turned when asked or
-    when it fits clearly bigger, sized by scale ('fit', 'shrink', 'actual' or 'pct'), centered."""
+    when it fits clearly bigger, sized by scale ('fit', 'shrink', 'actual' or 'pct'), centered.
+    safe: the part of the paper the printer can print on, when area is the whole paper. 'fit' and 'shrink' size
+    the page to the whole paper (like Chrome, Firefox and Excel: a Letter page prints at full size on Letter) and
+    make it smaller only when something on it would otherwise fall in the edge the printer can't print, and only
+    as much as that needs."""
     sp = src[n - 1]
     box = fitz.Rect(clip) if clip else sp.rect
     cw, ch = box.width, box.height
@@ -5647,10 +5675,14 @@ def _place_in(page, src, n, clip, area, orient='auto', scale='fit', pct=100, rot
     else: rot = 0 if (orient == 'landscape') == (page.rect.width > page.rect.height) else 90
     f = fit(rot) if scale == 'fit' else min(1.0, fit(rot)) if scale == 'shrink' else (pct / 100.0 if scale == 'pct' else 1.0)
     tw, th = ((ch, cw) if rot else (cw, ch))
-    tw, th = tw * f, th * f
     cx, cy = (area.x0 + area.x1) / 2, (area.y0 + area.y1) / 2
+    turn = getattr(page.parent, 'turn', TURN)
+    if safe is not None and scale in ('fit', 'shrink') and not (safe.x0 <= area.x0 and safe.y0 <= area.y0 and safe.x1 >= area.x1 and safe.y1 >= area.y1):
+        ink = _ink_box(sp, box)
+        if ink is not None: f = min(f, _ink_limit(ink, box, rot, turn, cx, cy, safe))
+    tw, th = tw * f, th * f
     target = fitz.Rect(cx - tw / 2, cy - th / 2, cx + tw / 2, cy + th / 2)
-    page.show_pdf_page(target, src, n - 1, clip=(box * sp.derotation_matrix) if clip else None, rotate=getattr(page.parent, 'turn', TURN) if rot else 0)
+    page.show_pdf_page(target, src, n - 1, clip=(box * sp.derotation_matrix) if clip else None, rotate=turn if rot else 0)
     if rot:
         try: page.parent.turned = True   # a wide label turned onto tall paper (or the other way): printers can differ on these
         except Exception: pass
@@ -5765,9 +5797,13 @@ def _sheets(d):
             _place_in(page, src, n, b, fitz.Rect(m, m, pw - m, page.rect.height - m), 'portrait' if page.rect.width < page.rect.height else 'landscape', 'fit')
             plan.append((tag, b))
     else:
+        # regular paper: sized to the whole sheet like Chrome, kept off the edge the printer can't print on;
+        # label paper (stickers) fits inside the printable part, as it always has
+        label = _is_label_paper(pw, ph)
         for src, n, clip, tag in items:
             page = out.new_page(width=pw, height=ph)
-            _place_in(page, src, n, clip, area, orient, scale, pct)
+            if label: _place_in(page, src, n, clip, area, orient, scale, pct)
+            else: _place_in(page, src, n, clip, page.rect, orient, scale, pct, safe=area)
             plan.append((tag, clip))
     out.item_count = len(items)
     return out, plan, skipped
@@ -5784,13 +5820,14 @@ def _content_box(page):
     k = 72 / 50
     return fitz.Rect(cols[0] * k - 4, rows[0] * k - 4, (cols[-1] + 1) * k + 4, (rows[-1] + 1) * k + 4) & page.rect
 
+SHEETS_VERSION = '3'   # bumped when sheets come out differently, so ones saved by an older version aren't reused
 @app.route('/print_prepare', methods=['POST'])
 def print_prepare():
     """The sheets to print, as a PDF (the preview shows exactly these)."""
     d = request.json
     try:
         files = d.get('files') or [d['filepath']]
-        path = os.path.join(TEMP_DIR, 'sheets_' + hashlib.md5((json.dumps(d, sort_keys=True) + ''.join(str(os.path.getmtime(f)) for f in files)).encode()).hexdigest() + '.pdf')
+        path = os.path.join(TEMP_DIR, 'sheets_' + hashlib.md5((SHEETS_VERSION + json.dumps(d, sort_keys=True) + ''.join(str(os.path.getmtime(f)) for f in files)).encode()).hexdigest() + '.pdf')
         if os.path.exists(path) and os.path.exists(path + '.json'):   # the same settings again: the sheets are already made
             with open(path + '.json', encoding='utf-8') as f: return jsonify(json.load(f))
         out, plan, skipped = _sheets(d)

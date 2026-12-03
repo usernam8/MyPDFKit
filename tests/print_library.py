@@ -199,6 +199,26 @@ upper_right = ink and min(x for x, y in ink) > px.width / 2 and max(y for x, y i
 check("wide label on 4x6: turned the same way as before (its top-left corner ends up at the paper's top-right)", bool(r.get('turned')) and upper_right,
       f"ink x {min(x for x, y in ink)}-{max(x for x, y in ink)}, y {min(y for x, y in ink)}-{max(y for x, y in ink)} of {px.width}x{px.height}" if ink else 'no ink')
 
+# Fit to paper sizes a page to the whole sheet, like Chrome, Firefox and Excel: a Letter-size packing list prints at
+# full size even on a printer that can't print the outer quarter inch (it used to be fitted inside that edge, about
+# 5% smaller). Only when something on the page would fall in that edge is it made smaller, just enough.
+def ink_of(page):
+    px = page.get_pixmap(dpi=72, colorspace=pymupdf.csGRAY); w = px.width
+    xs = [i % w for i, v in enumerate(px.samples) if v < 128]; ys = [i // w for i, v in enumerate(px.samples) if v < 128]
+    return min(xs), min(ys), max(xs) + 1, max(ys) + 1
+d = pymupdf.open(); p = d.new_page(width=792, height=612); p.draw_rect(pymupdf.Rect(30, 30, 762, 582), color=(0, 0, 0), width=2)
+boxed = os.path.join(work, 'wide_margins.pdf'); d.save(boxed)
+doc, r = sheets_of({'filepath': boxed, 'paper': [612, 792], 'printable': [18, 18, 594, 774], 'mode': 'page'})
+x0, y0, x1, y1 = ink_of(doc[0])
+check('Letter page with white edges, 0.25 in printer margins: prints at full size like Chrome', abs((x1 - x0) - 554) <= 3 and abs((y1 - y0) - 734) <= 3,
+      f'{x1 - x0} x {y1 - y0} pt (full size 554 x 734)')
+d = pymupdf.open(); p = d.new_page(width=792, height=612); p.draw_rect(pymupdf.Rect(4, 4, 788, 608), color=(0, 0, 0), width=2)
+edge = os.path.join(work, 'ink_to_edge.pdf'); d.save(edge)
+doc, r = sheets_of({'filepath': edge, 'paper': [612, 792], 'printable': [18, 18, 594, 774], 'mode': 'page'})
+x0, y0, x1, y1 = ink_of(doc[0])
+check("page printed to its edges: made just small enough to stay inside what the printer can print", x0 >= 17 and y0 >= 17 and x1 <= 595 and y1 <= 775 and (x1 - x0) > 570,
+      f'ink {x0}-{x1} x {y0}-{y1}')
+
 print('\nPreview vs paper (Flip upside down, printer correction)')
 # What's sent to the printer must look exactly like the preview: the preview shows the sheet turned half a turn
 # when Flip is on, and print_render must send exactly that. A printer correction (for drivers that turn the

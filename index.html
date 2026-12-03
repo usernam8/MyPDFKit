@@ -687,7 +687,7 @@
     .pp-sheet { background:#fff; box-shadow:0 0 0 1px rgba(0,0,0,.25), 0 16px 40px -10px rgba(0,0,0,.7); display:flex; align-items:center; justify-content:center; overflow:hidden; }
     .pp-sheet img { flex:none; }
     .print-dlg .pp-stage { position:relative; }
-    .pp-scroll { position:absolute; inset:0; overflow-y:auto; display:flex; flex-direction:column; align-items:center; gap:18px; padding:20px 0; box-sizing:border-box; outline:none; }
+    .pp-scroll { position:absolute; inset:0; overflow-y:auto; display:flex; flex-direction:column; align-items:center; justify-content:safe center; gap:18px; padding:20px 0; box-sizing:border-box; outline:none; }
     .pp-scroll .pp-sheet { flex:none; position:relative; }
     .pp-scroll { scrollbar-width:none; } .pp-scroll::-webkit-scrollbar { display:none; }   /* scrolls with the wheel; no bar */
     .pp-printer-help { font-size:11.5px; color:var(--faint); margin-top:5px; } .pp-printer-help a { color:var(--accent); text-decoration:none; } .pp-printer-help a:hover { text-decoration:underline; }
@@ -3582,7 +3582,7 @@
           <div class="field"><label>Color</label><select data-k="color"><option value="color">Color</option><option value="bw">Black and white</option><option value="toner">Toner saver (lighter)</option></select></div>
           <div class="field"><label>Two-sided</label><select data-k="duplex"><option value="simplex">Off</option><option value="longEdge">Flip on long edge</option><option value="shortEdge">Flip on short edge</option><option value="manual">By hand: fronts, then backs</option></select></div>
           <label class="pp-check"><input type="checkbox" data-k="skip"> Skip blank pages</label>
-          <label class="pp-check" title="Turns the label half a turn on the paper, for when the printer sits the other way round. The preview turns with it, so it always shows how the paper comes out. Remembered for this printer (wide labels turned onto the paper separately)."><input type="checkbox" data-k="flip"> Flip upside down</label>
+          <label class="pp-check" title="Turns the label half a turn on the paper, for when the printer sits the other way round. The preview always shows the label upright. Remembered for this printer (wide labels turned onto the paper separately)."><input type="checkbox" data-k="flip"> Flip upside down</label>
           <label class="pp-check"><input type="checkbox" data-k="comments" checked> Print comments and markup</label>
           <div class="pp-label-tools"><button class="btn quiet pp-adjust-btn" title="Drag the corners to choose exactly what prints">Adjust area...</button><button class="btn quiet pp-save-labels" title="Each label as its own page, sharp, in a new PDF next to this file">Save as PDF</button></div>
           <div class="dialog-actions"><button class="btn quiet pp-system" title="Open Windows' print dialog for printer-specific options">More options...</button><span class="spacer"></span><button class="btn quiet pp-cancel">Cancel</button><button class="btn primary pp-print">Print</button></div>
@@ -3705,15 +3705,15 @@
         draw();
       }
       let task = null;
-      // how black and white or toner saver will look, right away
-      // and with Flip upside down ticked, turned half a turn: the same turn the paper gets
+      // how black and white or toner saver will look, right away. (Flip upside down isn't shown: the preview shows
+      // every page upright, like Chrome and Firefox; Flip only changes what the printer gets.)
       const applyTint = cv => {
         cv.style.filter = $('color').value === 'bw' ? 'grayscale(1)' : $('color').value === 'toner' ? 'grayscale(1) contrast(.55) brightness(1.25)' : '';
-        cv.style.transform = $('flip').checked ? 'rotate(180deg)' : '';
       };
       const tint = () => bd.querySelectorAll('.pp-scroll canvas').forEach(applyTint);
       // every sheet in one scrolling column, like Chrome's preview: only the sheets near the screen are drawn,
-      // and "Sheet 3 of 23" follows the scrolling
+      // and "Sheet 3 of 23" follows the scrolling. A page turned onto the paper (a wide label on a 4x6 roll, a wide
+      // packing list on Letter) is shown upright, the way Firefox shows it; it still prints turned on the paper.
       let builtFor = null, sheetIO = null;
       const scrollEl = () => bd.querySelector('.pp-scroll');
       async function draw() {
@@ -3726,10 +3726,15 @@
           sc.innerHTML = '';
           for (let i = 0; i < n; i++) {
             const [pw, ph] = (prepared.sizes || [])[i] || paper;
-            const k = Math.min((stage.clientWidth - 40) / pw, (stage.clientHeight - 40) / ph);
-            const printable = pa0 && Math.abs(pw - paper[0]) < 1 && Math.abs(ph - paper[1]) < 1 ? pa0 : [0, 0, pw, ph];
-            const sh = document.createElement('div'); sh.className = 'pp-sheet'; sh.dataset.i = i; sh.dataset.k = k;
-            Object.assign(sh.style, { width: pw * k + 'px', height: ph * k + 'px' });
+            const turn = ((prepared.sheets[i] || {}).upright || 0) % 360, side = turn === 90 || turn === 270;
+            const [vw, vh] = side ? [ph, pw] : [pw, ph];   // the sheet as shown: turned so the page on it is upright
+            const k = Math.min((stage.clientWidth - 40) / vw, (stage.clientHeight - 40) / vh);
+            let printable = pa0 && Math.abs(pw - paper[0]) < 1 && Math.abs(ph - paper[1]) < 1 ? pa0 : [0, 0, pw, ph];
+            const [x0, y0, x1, y1] = printable;
+            if (turn === 90) printable = [ph - y1, x0, ph - y0, x1];          // turned clockwise
+            else if (turn === 270) printable = [y0, pw - x1, y1, pw - x0];    // turned counterclockwise
+            const sh = document.createElement('div'); sh.className = 'pp-sheet'; sh.dataset.i = i; sh.dataset.k = k; sh.dataset.turn = turn;
+            Object.assign(sh.style, { width: vw * k + 'px', height: vh * k + 'px' });
             sh.innerHTML = '<canvas></canvas><div class="pp-safe" title="The part of the paper this printer can print on"></div>';
             Object.assign(sh.querySelector('.pp-safe').style, { left: printable[0] * k + 'px', top: printable[1] * k + 'px',
               width: (printable[2] - printable[0]) * k + 'px', height: (printable[3] - printable[1]) * k + 'px' });
@@ -3746,7 +3751,7 @@
         if (!sh || sh.dataset.done === builtFor) return;
         const doc = sheetsDoc, built = builtFor; sh.dataset.done = built;
         const page = await doc.getPage(i + 1);
-        const vp = page.getViewport({ scale: +sh.dataset.k * devicePixelRatio });
+        const vp = page.getViewport({ scale: +sh.dataset.k * devicePixelRatio, rotation: (page.rotate + (+sh.dataset.turn || 0)) % 360 });
         const off = document.createElement('canvas'); off.width = Math.ceil(vp.width); off.height = Math.ceil(vp.height);
         try { await page.render({ canvasContext: off.getContext('2d'), viewport: vp }).promise; } catch (e) { sh.dataset.done = ''; return; }
         if (doc !== sheetsDoc || built !== builtFor) return;
@@ -3808,7 +3813,7 @@
       };
       bd.querySelector('.pp-add-printer').onclick = e => { e.preventDefault(); require('electron').shell.openExternal('ms-settings:printers'); };
       bd.querySelectorAll('select:not([data-k=printer]), input').forEach(el => el.addEventListener('input', () => {
-        if (el === $('range')) { $('custom').style.display = el.value === 'custom' ? '' : 'none'; if (el.value === 'custom') $('custom').focus(); sheet = 0; }
+        if (el === $('range')) { $('custom').style.display = el.value === 'custom' ? '' : 'none'; if (el.value === 'custom') { $('custom').focus(); $('custom').select(); } sheet = 0; }   // ready to type the pages, like Firefox
         if (el === $('paper') && !opts.mode && !isReceipt(el.value)) { const label = isLabelPaper(paperOf().paper); $('mode').value = label ? 'label' : 'page'; $('skip').checked = label; }
         if (el === $('layout') && el.value === 'booklet' && $('duplex').value === 'simplex') $('duplex').value = 'shortEdge';   // booklets are printed two-sided
         showOptions();
@@ -6986,7 +6991,8 @@
           const it = doc.createElement('div'); it.className = 'fs-item' + (o === cur ? ' on' : '') + (i === hi ? ' hi' : '') + (o.disabled ? ' off' : '');
           it.textContent = o.text; it.title = o.title || '';
           it.onmousedown = e => e.preventDefault();
-          it.onclick = () => { pick(o); close(); btn.focus(); };
+          // back to the list's button, unless choosing moved the focus on purpose (Custom pages… → its typing box)
+          it.onclick = () => { pick(o); close(); if (!doc.activeElement || doc.activeElement === doc.body) btn.focus(); };
           it.onmouseenter = () => { hi = i; pop.querySelectorAll('.fs-item').forEach((x, j) => x.classList.toggle('hi', j === i)); };
           pop.append(it);
         });

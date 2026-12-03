@@ -199,6 +199,15 @@ upper_right = ink and min(x for x, y in ink) > px.width / 2 and max(y for x, y i
 check("wide label on 4x6: turned the same way as before (its top-left corner ends up at the paper's top-right)", bool(r.get('turned')) and upper_right,
       f"ink x {min(x for x, y in ink)}-{max(x for x, y in ink)}, y {min(y for x, y in ink)}-{max(y for x, y in ink)} of {px.width}x{px.height}" if ink else 'no ink')
 
+# The preview shows each page upright, like Firefox: it's told how far to turn each sheet back (clockwise)
+up = lambda d: [s.get('upright') for s in sheets_of(d)[1].get('sheets', [])]
+u1 = up({'filepath': corner, 'paper': [612, 792], 'printable': [0, 0, 612, 792], 'mode': 'page'})
+u2 = up({'filepath': corner6, 'paper': [288, 432], 'printable': [0, 0, 288, 432], 'mode': 'page'})
+u3 = up({'filepath': files['long_220_pages.pdf'], 'pages': [1, 2], 'paper': [612, 792], 'mode': 'page'})
+u4 = up({'filepath': corner, 'paper': [612, 792], 'layout': 'nup', 'nup': 2, 'mode': 'page'})
+check('preview turns turned sheets back upright (wide page on Letter, wide label on 4x6; not tall pages or 2 per sheet)',
+      u1 == [90] and u2 == [270] and u3 == [0, 0] and u4 == [0], f'{u1} {u2} {u3} {u4}')
+
 # Fit to paper sizes a page to the whole sheet, like Chrome, Firefox and Excel: a Letter-size packing list prints at
 # full size even on a printer that can't print the outer quarter inch (it used to be fitted inside that edge, about
 # 5% smaller). Only when something on the page would fall in that edge is it made smaller, just enough.

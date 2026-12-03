@@ -5684,7 +5684,10 @@ def _place_in(page, src, n, clip, area, orient='auto', scale='fit', pct=100, rot
     target = fitz.Rect(cx - tw / 2, cy - th / 2, cx + tw / 2, cy + th / 2)
     page.show_pdf_page(target, src, n - 1, clip=(box * sp.derotation_matrix) if clip else None, rotate=turn if rot else 0)
     if rot:
-        try: page.parent.turned = True   # a wide label turned onto tall paper (or the other way): printers can differ on these
+        try:
+            page.parent.turned = True   # a wide label turned onto tall paper (or the other way): printers can differ on these
+            # how far to turn this sheet clockwise to see the page on it upright again (the preview shows it that way)
+            page.parent.upright = {**getattr(page.parent, 'upright', {}), page.number: 90 if turn > 0 else 270}
         except Exception: pass
     return target
 
@@ -5820,7 +5823,7 @@ def _content_box(page):
     k = 72 / 50
     return fitz.Rect(cols[0] * k - 4, rows[0] * k - 4, (cols[-1] + 1) * k + 4, (rows[-1] + 1) * k + 4) & page.rect
 
-SHEETS_VERSION = '3'   # bumped when sheets come out differently, so ones saved by an older version aren't reused
+SHEETS_VERSION = '4'   # bumped when sheets come out differently, so ones saved by an older version aren't reused
 @app.route('/print_prepare', methods=['POST'])
 def print_prepare():
     """The sheets to print, as a PDF (the preview shows exactly these)."""
@@ -5836,7 +5839,9 @@ def print_prepare():
         # print_render turns only what goes to the printer, for printers that put it out the other way up)
         out.save(path, garbage=1, deflate=True)
         sizes = [[round(p.rect.width, 2), round(p.rect.height, 2)] for p in out]
-        info = {'path': path, 'sheets': [{'page': n, 'rect': list(r) if r else None} for n, r in plan], 'skipped': skipped, 'sizes': sizes,
+        # one page per sheet: the preview shows each page upright, like Chrome and Firefox, even when it's turned on the paper
+        upright = getattr(out, 'upright', {}) if (d.get('layout') or 'single') in ('single', 'receipt') else {}
+        info = {'path': path, 'sheets': [{'page': n, 'rect': list(r) if r else None, 'upright': upright.get(i, 0)} for i, (n, r) in enumerate(plan)], 'skipped': skipped, 'sizes': sizes,
                 'count': getattr(out, 'item_count', len(plan)), 'turned': bool(getattr(out, 'turned', False))}
         with open(path + '.json', 'w', encoding='utf-8') as f: json.dump(info, f)
         return jsonify(info)

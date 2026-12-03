@@ -3617,7 +3617,9 @@
       const def = printers.find(isDef);
       sel.value = printers.some(p => p.name === saved.printer) || saved.printer === '__test__' ? saved.printer : def ? def.name : sel.options[0].value;
       for (const [k, name] of sheetKinds) $('sheet').add(new Option(name, k));
-      for (const k of ['orient', 'scale', 'color', 'duplex', 'sheet', 'poster', 'percent']) if (saved[k]) $(k).value = saved[k];   // copies order always starts uncollated (1,1,2,2...)
+      // Layout always starts on Automatic (each page goes the way it fits the paper best): a Portrait or Landscape
+      // picked for one file shouldn't squeeze the next file's labels. Copies order always starts uncollated (1,1,2,2...).
+      for (const k of ['scale', 'color', 'duplex', 'sheet', 'poster', 'percent']) if (saved[k]) $(k).value = saved[k];
       if (saved.comments === false) $('comments').checked = false;
       const showOptions = () => {
         bd.querySelectorAll('.pp-opt').forEach(el => el.style.display = el.dataset.for === $('layout').value ? '' : 'none');
@@ -3798,7 +3800,7 @@
           flip: prepared && prepared.turned ? !!was.flip : $('flip').checked,
           flipTurned: prepared && prepared.turned ? $('flip').checked : (was.flipTurned !== undefined ? was.flipTurned : !!was.flip),
           fix: !!was.fix, fixTurned: !!was.fixTurned }; keep('print-by-printer', byPrinter);
-        keep('print-settings', { printer: sel.value, orient: $('orient').value, scale: $('scale').value, color: $('color').value, duplex: $('duplex').value,
+        keep('print-settings', { printer: sel.value, scale: $('scale').value, color: $('color').value, duplex: $('duplex').value,
                                  sheet: $('sheet').value, poster: $('poster').value, percent: $('percent').value, comments: $('comments').checked });
       };
       sel.addEventListener('change', async () => { await onPrinter(); prepare(); });

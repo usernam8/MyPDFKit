@@ -179,6 +179,26 @@ rr = c.post('/print_render', json={'path': r['path'], 'dpi': 100, 'toner': True,
 im = Image.open(rr['pages'][0]['path']).convert('L')
 check('toner saver prints black as gray; sheets in the order asked', min(im.getdata()) > 80 and rr['pages'][0]['path'].endswith('3.png'), f'darkest {min(im.getdata())}')
 
+# A wide page on tall paper is turned the way Windows printers, Chrome and Firefox turn landscape pages: a quarter
+# turn counterclockwise, so the page's top lies along the paper's left edge (turned clockwise it came out upside
+# down next to printing the same packing list from Chrome)
+d = pymupdf.open(); p = d.new_page(width=792, height=612); p.draw_rect(pymupdf.Rect(0, 0, 200, 120), color=(0, 0, 0), fill=(0, 0, 0))
+corner = os.path.join(work, 'wide_corner.pdf'); d.save(corner)
+doc, r = sheets_of({'filepath': corner, 'paper': [612, 792], 'printable': [0, 0, 612, 792], 'mode': 'page', 'orient': 'auto'})
+px = doc[0].get_pixmap(dpi=20, colorspace=pymupdf.csGRAY); ink = [(i % px.width, i // px.width) for i, v in enumerate(px.samples) if v < 128]
+lower_left = ink and max(x for x, y in ink) < px.width / 2 and min(y for x, y in ink) > px.height / 2
+check("wide page on Letter: turned like Chrome does (its top-left corner ends up at the paper's bottom-left)", bool(r.get('turned')) and lower_left,
+      f"ink x {min(x for x, y in ink)}-{max(x for x, y in ink)}, y {min(y for x, y in ink)}-{max(y for x, y in ink)} of {px.width}x{px.height}" if ink else 'no ink')
+# ...but a wide label on 4x6 label paper keeps the turn it always had (clockwise: its top-left corner at the top-right),
+# since the sticker printers already print them the way people want
+d = pymupdf.open(); p = d.new_page(width=432, height=288); p.draw_rect(pymupdf.Rect(0, 0, 110, 70), color=(0, 0, 0), fill=(0, 0, 0))
+corner6 = os.path.join(work, 'wide_label_corner.pdf'); d.save(corner6)
+doc, r = sheets_of({'filepath': corner6, 'paper': [288, 432], 'printable': [0, 0, 288, 432], 'mode': 'page', 'orient': 'auto'})
+px = doc[0].get_pixmap(dpi=20, colorspace=pymupdf.csGRAY); ink = [(i % px.width, i // px.width) for i, v in enumerate(px.samples) if v < 128]
+upper_right = ink and min(x for x, y in ink) > px.width / 2 and max(y for x, y in ink) < px.height / 2
+check("wide label on 4x6: turned the same way as before (its top-left corner ends up at the paper's top-right)", bool(r.get('turned')) and upper_right,
+      f"ink x {min(x for x, y in ink)}-{max(x for x, y in ink)}, y {min(y for x, y in ink)}-{max(y for x, y in ink)} of {px.width}x{px.height}" if ink else 'no ink')
+
 print('\nPreview vs paper (Flip upside down, printer correction)')
 # What's sent to the printer must look exactly like the preview: the preview shows the sheet turned half a turn
 # when Flip is on, and print_render must send exactly that. A printer correction (for drivers that turn the

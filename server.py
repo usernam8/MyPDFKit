@@ -5626,6 +5626,15 @@ LABEL_SHEETS = {
 def print_layouts():
     return jsonify({'label_sheets': [[k, v[0]] for k, v in LABEL_SHEETS.items()]})
 
+# A wide page on tall paper (or the other way) is turned a quarter turn counterclockwise: its top lies along the
+# paper's left edge, the way Windows printers, Chrome and Firefox turn landscape pages, so a packing list comes out
+# the same way up as printing it from them (turned clockwise it came out upside down next to them).
+# Label paper (4x6 and other small rolls) keeps the clockwise turn it always had: the sticker printers already
+# print wide labels the way people want them, so nothing changes there.
+TURN, TURN_LABEL = 90, -90
+def _is_label_paper(w, h):   # the same rule as the print window's isLabelPaper
+    return max(w, h) <= 8.6 * 72 and min(w, h) <= 4.6 * 72
+
 def _place_in(page, src, n, clip, area, orient='auto', scale='fit', pct=100, rot_min_gain=1.15):
     """Draw page n of src (or its clip, in page coordinates as shown) into area of page: turned when asked or
     when it fits clearly bigger, sized by scale ('fit', 'shrink', 'actual' or 'pct'), centered."""
@@ -5641,7 +5650,7 @@ def _place_in(page, src, n, clip, area, orient='auto', scale='fit', pct=100, rot
     tw, th = tw * f, th * f
     cx, cy = (area.x0 + area.x1) / 2, (area.y0 + area.y1) / 2
     target = fitz.Rect(cx - tw / 2, cy - th / 2, cx + tw / 2, cy + th / 2)
-    page.show_pdf_page(target, src, n - 1, clip=(box * sp.derotation_matrix) if clip else None, rotate=-rot if rot else 0)
+    page.show_pdf_page(target, src, n - 1, clip=(box * sp.derotation_matrix) if clip else None, rotate=getattr(page.parent, 'turn', TURN) if rot else 0)
     if rot:
         try: page.parent.turned = True   # a wide label turned onto tall paper (or the other way): printers can differ on these
         except Exception: pass
@@ -5676,6 +5685,7 @@ def _sheets(d):
     layout = d.get('layout') or 'single'
     orient, scale, pct = d.get('orient', 'auto'), d.get('scale', 'fit'), float(d.get('percent') or 100)
     out, plan = fitz.open(), []
+    out.turn = TURN_LABEL if _is_label_paper(pw, ph) else TURN   # which way wide pages are turned onto the paper
     gap = 6
     if layout == 'nup':   # several pages on each sheet, in a grid that gives them the most room
         nup = int(d.get('nup') or 2)
@@ -5725,7 +5735,7 @@ def _sheets(d):
                     page = out.new_page(width=pw, height=ph)
                     x0, y0 = col * (area.width - ov), row * (area.height - ov)
                     target = fitz.Rect(area.x0 - x0 + ox, area.y0 - y0 + oy, area.x0 - x0 + ox + tw, area.y0 - y0 + oy + th)
-                    page.show_pdf_page(target, src, n - 1, clip=(b * src[n - 1].derotation_matrix) if clip else None, rotate=-rot if rot else 0)
+                    page.show_pdf_page(target, src, n - 1, clip=(b * src[n - 1].derotation_matrix) if clip else None, rotate=out.turn if rot else 0)
                     # outside the printable part stays white; the overlap edge is marked to cut along
                     sh = page.new_shape()
                     if col: sh.draw_line((area.x0 + ov, area.y0), (area.x0 + ov, area.y1))
